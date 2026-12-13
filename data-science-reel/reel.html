@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="words.js"></script>
+<script>
+// ===== Premium data-science reel =====
+const W = 1080, H = 1920, M = 96;
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const SANS = 'Inter, sans-serif', DISP = '"Inter Display", Inter, sans-serif', MONO = '"DejaVu Sans Mono", monospace';
+const INK = '#f3eee6', MUTED = 'rgba(243,238,230,0.42)', FAINT = 'rgba(243,238,230,0.14)', HAIR = 'rgba(243,238,230,0.18)';
+const GOLD = '#d6b273', TEAL = '#7fc4bd', CORAL = '#e27a62', BG0 = '#0c0b0d', BG1 = '#141218';
+const TAIL = 1.6, LAST = WORDS[WORDS.length - 1][2];
+const END = LAST + TAIL;
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const expo = t => { t = clamp(t); return t === 1 ? 1 : 1 - Math.pow(2, -10 * t); };
+const inout = t => { t = clamp(t); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const rv = (lt, at, d = 0.8) => expo((lt - at) / d);
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const hash = n => rng(n * 9301 + 49297)();
+
+// ---------- text ----------
+function T(str, x, y, size, o = {}, k = 1) {
+  if (k <= 0.001) return;
+  const { color = INK, weight = 400, align = 'left', font = SANS, ls = 0, base = 'alphabetic', rise = 34, italic = false } = o;
+  ctx.save();
+  ctx.globalAlpha *= clamp(k);
+  ctx.font = `${italic ? 'italic ' : ''}${weight} ${size}px ${font}`;
+  ctx.letterSpacing = ls + 'px';
+  ctx.textAlign = align; ctx.textBaseline = base; ctx.fillStyle = color;
+  ctx.fillText(str, x, y + (1 - k) * rise);
+  ctx.restore();
+}
+function measure(str, size, weight = 400, font = SANS, ls = 0) { ctx.save(); ctx.font = `${weight} ${size}px ${font}`; ctx.letterSpacing = ls + 'px'; const w = ctx.measureText(str).width; ctx.restore(); return w; }
+function line(x1, y1, x2, y2, color = HAIR, w = 2, p = 1) {
+  if (p <= 0) return;
+  ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(lerp(x1, x2, p), lerp(y1, y2, p)); ctx.stroke(); ctx.restore();
+}
+function dot(x, y, r, color, a = 1) { if (a <= 0) return; ctx.save(); ctx.globalAlpha *= a; ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.restore(); }
+
+// ---------- atmosphere ----------
+const grain = [];
+for (let g = 0; g < 4; g++) {
+  const c = document.createElement('canvas'); c.width = 360; c.height = 640;
+  const x = c.getContext('2d'), im = x.createImageData(360, 640), r = rng(g + 1);
+  for (let i = 0; i < im.data.length; i += 4) { const v = r() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  x.putImageData(im, 0, 0); grain.push(c);
+}
+function backdrop(t) {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, BG1); g.addColorStop(1, BG0);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // slow drifting warm light
+  const lx = W * (0.72 + 0.08 * Math.sin(t * 0.13)), ly = H * (0.28 + 0.05 * Math.cos(t * 0.11));
+  const l = ctx.createRadialGradient(lx, ly, 0, lx, ly, 900);
+  l.addColorStop(0, 'rgba(214,178,115,0.10)'); l.addColorStop(1, 'rgba(214,178,115,0)');
+  ctx.fillStyle = l; ctx.fillRect(0, 0, W, H);
+  // faint baseline grid
+  ctx.save(); ctx.strokeStyle = 'rgba(243,238,230,0.035)'; ctx.lineWidth = 1;
+  for (let x = M; x <= W - M; x += (W - 2 * M) / 6) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  ctx.restore();
+}
+function finish(t) {
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.78);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = 0.055; ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(grain[Math.floor(t * 24) % 4], 0, 0, W, H); ctx.restore();
+}
+
+// ---------- chrome ----------
+function chrome(t, step) {
+  const a = clamp(t / 0.8) * (1 - clamp((t - (END - 1.2)) / 0.8));
+  ctx.save(); ctx.globalAlpha = a;
+  T('DATA SCIENCE', M, 118, 24, { weight: 600, ls: 7, color: MUTED });
+  T('THE PROCESS', W - M, 118, 24, { weight: 600, ls: 7, color: MUTED, align: 'right' });
+  line(M, 150, W - M, 150, HAIR, 2);
+  line(M, 150, W - M, 150, GOLD, 2, clamp(t / END));
+  ctx.restore();
+}
+const STEPS = [
+  ['Ask', 'Start with a sharp question'],
+  ['Collect', 'Gather the evidence'],
+  ['Clean', 'Fix the mess'],
+  ['Explore', 'Look before you leap'],
+  ['Model', 'Learn the pattern'],
+  ['Test', 'Prove it on the unseen'],
+  ['Tell', 'Make it matter'],
+];
+function header(lt, n) {
+  const [name, tag] = STEPS[n - 1];
+  const k1 = rv(lt, 0.0, 0.9), k2 = rv(lt, 0.15, 0.9), k3 = rv(lt, 0.35, 0.9);
+  T(String(n).padStart(2, '0'), M - 8, 420, 230, { weight: 200, font: DISP, color: GOLD, rise: 70 }, k1);
+  T(`/ 07`, M + measure(String(n).padStart(2, '0'), 230, 200, DISP) + 10, 420, 40, { weight: 400, color: MUTED, font: MONO }, k1);
+  T(name, M - 4, 565, 118, { weight: 300, font: DISP, rise: 50 }, k2);
+  T(tag.toUpperCase(), M, 628, 26, { weight: 600, ls: 5, color: MUTED }, k3);
+}
+
+// ---------- captions (word by word) ----------
+const LINES = [];
+{
+  let cur = [];
+  WORDS.forEach((w, i) => {
+    cur.push(w);
+    const chars = cur.map(x => x[0]).join(' ').length;
+    const endS = /[.?!]”?$/.test(w[0]);
+    const nxt = WORDS[i + 1];
+    if (endS || chars > 22 || !nxt || cur.length >= 5) { LINES.push(cur); cur = []; }
+  });
+}
+function captions(t) {
+  let idx = -1;
+  for (let i = 0; i < LINES.length; i++) {
+    const s = LINES[i][0][1] - 0.12, e = (LINES[i + 1] ? Math.min(LINES[i + 1][0][1] - 0.12, LINES[i][LINES[i].length - 1][2] + 0.6) : LINES[i][LINES[i].length - 1][2] + 0.9);
+    if (t >= s && t < e) { idx = i; break; }
+  }
+  if (idx < 0) return;
+  const L = LINES[idx], size = 50, gap = 15, y = 1665;
+  const widths = L.map(w => measure(w[0], size, 500));
+  const total = widths.reduce((a, b) => a + b, 0) + gap * (L.length - 1);
+  let x = W / 2 - total / 2;
+  const kin = expo((t - (L[0][1] - 0.12)) / 0.35);
+  L.forEach((w, i) => {
+    const said = t >= w[1];
+    const now = t >= w[1] && t < w[2] + 0.08;
+    const k = clamp((t - w[1]) / 0.12);
+    T(w[0], x, y - (now ? 3 : 0), size, { weight: 500, color: said ? INK : 'rgba(243,238,230,0.30)', rise: 18 }, kin);
+    if (now) line(x, y + 16, x + widths[i], y + 16, GOLD, 3, k);
+    x += widths[i] + gap;
+  });
+}
+
+// ---------- scenes ----------
+function sceneIntro(lt, t) {
+  // dots: random -> grid -> seven bars
+  const N = 224, counts = [20, 28, 36, 30, 40, 32, 38];
+  const colOf = [], kOf = [];
+  counts.forEach((c, ci) => { for (let k = 0; k < c; k++) { colOf.push(ci); kOf.push(k); } });
+  const toGrid = inout((lt - 0.2) / 2.0), toBars = inout((lt - 3.44) / 1.1);
+  for (let i = 0; i < N; i++) {
+    const r = rng(i + 7);
+    const x0 = M + r() * (W - 2 * M), y0 = 700 + r() * 760;
+    const gx = W / 2 + ((i % 14) - 6.5) * 46, gy = 1080 + (Math.floor(i / 14) - 7.5) * 46;
+    const c = colOf[i], k = kOf[i];
+    const bx = M + 60 + c * ((W - 2 * M - 120) / 6) + ((k % 4) - 1.5) * 20, by = 1420 - Math.floor(k / 4) * 20;
+    let x = lerp(lerp(x0 + Math.sin(lt * 0.7 + i) * 8, gx, toGrid), bx, toBars);
+    let y = lerp(lerp(y0 + Math.cos(lt * 0.6 + i) * 8, gy, toGrid), by, toBars);
+    const top = Math.floor(k / 4) === Math.floor((counts[c] - 1) / 4);
+    dot(x, y, 5, toBars > 0.5 && top ? GOLD : INK, 0.25 + 0.6 * clamp(lt / 0.6));
+  }
+  if (lt > 3.6) {
+    for (let c = 0; c < 7; c++) T(`0${c + 1}`, M + 60 + c * ((W - 2 * M - 120) / 6), 1475, 24, { font: MONO, color: MUTED, align: 'center' }, rv(lt, 3.9 + c * 0.06, 0.6));
+  }
+  const out1 = 1 - clamp((lt - 1.95) / 0.3);
+  T('Data science', M - 4, 470, 132, { weight: 200, font: DISP, rise: 60 }, rv(lt, 0.0, 1.0) * out1);
+  T("isn't magic.", M, 600, 84, { weight: 300, font: DISP, color: MUTED, italic: true }, rv(lt, 0.88, 0.9) * out1);
+  if (lt > 2.0) {
+    const out2 = 1 - clamp((lt - 3.3) / 0.3);
+    T("It's a", M - 4, 470, 132, { weight: 200, font: DISP, rise: 60 }, rv(lt, 2.08, 0.9) * out2);
+    T('process.', M - 4, 610, 132, { weight: 300, font: DISP, color: GOLD, rise: 60 }, rv(lt, 2.32, 0.9) * out2);
+  }
+  if (lt > 3.3) {
+    T('Seven', M - 4, 470, 132, { weight: 200, font: DISP, rise: 60 }, rv(lt, 3.44, 0.9));
+    T('steps.', M - 4, 610, 132, { weight: 300, font: DISP, color: GOLD, rise: 60 }, rv(lt, 4.4 - 0.2, 0.9));
+  }
+}
+
+function sceneAsk(lt, t, s) {
+  header(lt, 1);
+  // ghost question mark
+  T('?', W - M + 60, 1500, 900, { weight: 100, font: DISP, color: 'rgba(214,178,115,0.07)', align: 'right', rise: 0 }, rv(lt, 0.2, 1.5));
+  const a = s + 8.16, b = s + 9.76;
+  const L1 = rv(lt, 8.16 - 5.68, 0.8);
+  T('Not', M, 790, 30, { weight: 600, ls: 5, color: MUTED }, L1);
+  T('“What’s in the data?”', M, 880, 66, { weight: 300, font: DISP, color: MUTED }, L1);
+  line(M - 6, 858, M + measure('“What’s in the data?”', 66, 300, DISP) + 6, 858, CORAL, 4, inout((lt - (9.3 - 5.68)) / 0.45));
+  const L2 = rv(lt, 9.76 - 5.68, 0.9);
+  T('But', M, 1030, 30, { weight: 600, ls: 5, color: GOLD }, L2);
+  T('“Why are customers', M - 4, 1140, 88, { weight: 400, font: DISP }, L2);
+  T('leaving?”', M - 4, 1250, 88, { weight: 400, font: DISP }, rv(lt, 10.0 - 5.68, 0.9));
+  line(M, 1290, M + 380, 1290, GOLD, 4, inout((lt - (11.0 - 5.68)) / 0.6));
+}
+
+function sceneCollect(lt, t) {
+  header(lt, 2);
+  const base = 11.92;
+  const src = [['Sales', 13.92, 230], ['Clicks', 14.64, 540], ['Tickets', 15.36, 850]];
+  const tx = 540, ty = 1080;
+  src.forEach(([name, at, x], i) => {
+    const k = rv(lt, at - base, 0.7);
+    if (k <= 0) return;
+    ctx.save(); ctx.globalAlpha = k;
+    ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, 790, 46, 0, 7); ctx.stroke();
+    // glyphs
+    ctx.strokeStyle = GOLD; ctx.lineWidth = 3; ctx.beginPath();
+    if (i === 0) { ctx.moveTo(x - 20, 805); ctx.lineTo(x - 6, 790); ctx.lineTo(x + 6, 798); ctx.lineTo(x + 22, 775); }
+    if (i === 1) { ctx.arc(x, 790, 8, 0, 7); ctx.moveTo(x + 16, 790); ctx.arc(x, 790, 16, 0, 7); }
+    if (i === 2) { ctx.rect(x - 20, 776, 40, 28); ctx.moveTo(x - 20, 776); ctx.lineTo(x, 792); ctx.lineTo(x + 20, 776); }
+    ctx.stroke(); ctx.restore();
+    T(name.toUpperCase(), x, 880, 24, { weight: 600, ls: 5, color: MUTED, align: 'center' }, k);
+    // curve
+    const p = inout((lt - (at - base) - 0.2) / 0.8);
+    ctx.save(); ctx.strokeStyle = HAIR; ctx.lineWidth = 2; ctx.beginPath();
+    for (let s = 0; s <= 30 * p; s++) { const u = s / 30; const cx = (1 - u) ** 2 * x + 2 * (1 - u) * u * x + u * u * tx, cy = (1 - u) ** 2 * 900 + 2 * (1 - u) * u * 1000 + u * u * ty; s ? ctx.lineTo(cx, cy) : ctx.moveTo(cx, cy); }
+    ctx.stroke(); ctx.restore();
+    if (p >= 1) for (let q = 0; q < 4; q++) {
+      const u = ((lt * 0.7 + q / 4 + i * 0.13) % 1);
+      dot((1 - u) ** 2 * x + 2 * (1 - u) * u * x + u * u * tx, (1 - u) ** 2 * 900 + 2 * (1 - u) * u * 1000 + u * u * ty, 4, GOLD, Math.sin(u * Math.PI));
+    }
+  });
+  // table filling
+  const k = rv(lt, 1.0, 0.8);
+  const cols = ['ID', 'PLAN', 'SPEND', 'CLICKS', 'TICKETS'], cx = [M + 20, 300, 500, 680, 860];
+  ctx.save(); ctx.globalAlpha = k;
+  line(M, ty + 20, W - M, ty + 20, INK, 2, k);
+  cols.forEach((c, i) => T(c, cx[i], ty + 70, 22, { weight: 600, ls: 4, color: MUTED }));
+  line(M, ty + 95, W - M, ty + 95, HAIR, 2);
+  const r = rng(11);
+  const n = Math.floor(clamp((lt - (14.2 - base)) / 3.0) * 6);
+  for (let j = 0; j < 6; j++) {
+    const vals = [String(1040 + j), ['Pro', 'Basic', 'Pro', 'Trial', 'Basic', 'Pro'][j], '$' + (40 + Math.floor(r() * 120)), String(Math.floor(r() * 400)), String(Math.floor(r() * 6))];
+    if (j >= n) continue;
+    const kk = rv(lt, (14.2 - base) + j * 0.5, 0.5);
+    vals.forEach((v, i) => T(v, cx[i], ty + 150 + j * 52, 30, { font: MONO, color: i === 0 ? MUTED : INK, rise: 12 }, kk));
+  }
+  ctx.restore();
+}
+
+function sceneClean(lt, t) {
+  header(lt, 3);
+  const b = 17.92;
+  const fix = inout((lt - (24.08 - b)) / 0.8);
+  const flagM = rv(lt, 21.28 - b, 0.4), flagD = rv(lt, 22.28 - b, 0.4), flagT = rv(lt, 23.08 - b, 0.4);
+  const rows = [
+    ['1042', 'New York', 'Pro', '$120'],
+    ['1043', 'Boston', 'NaN', '$80'],
+    ['1044', 'Nwe Yrok', 'Basic', '$45'],
+    ['1044', 'Nwe Yrok', 'Basic', '$45'],
+    ['1045', 'Austin', 'Pro', 'NaN'],
+    ['1046', 'Denver', 'Basic', '$60'],
+  ];
+  const fixed = { '1-2': 'Basic', '4-3': '$110', '2-1': 'New York' };
+  const cx = [M + 20, 300, 640, 860], ty = 760;
+  const k = rv(lt, 0.8, 0.8);
+  ctx.save(); ctx.globalAlpha = k;
+  line(M, ty, W - M, ty, INK, 2);
+  ['ID', 'CITY', 'PLAN', 'SPEND'].forEach((c, i) => T(c, cx[i], ty + 50, 22, { weight: 600, ls: 4, color: MUTED }));
+  line(M, ty + 75, W - M, ty + 75, HAIR, 2);
+  let y = ty + 130;
+  rows.forEach((row, j) => {
+    const dup = j === 3;
+    const hgt = dup ? 62 * (1 - fix) : 62;
+    const ra = dup ? 1 - fix : 1;
+    if (dup && flagD > 0) { ctx.save(); ctx.globalAlpha *= flagD * ra * 0.22; ctx.fillStyle = CORAL; ctx.fillRect(M, y - 42, W - 2 * M, 58); ctx.restore(); if (ra > 0.1) T('DUPLICATE', W - M - 10, y - 4, 20, { weight: 700, ls: 3, color: CORAL, align: 'right' }, flagD * ra); }
+    row.forEach((v, i) => {
+      const key = `${j}-${i}`;
+      const isNaN_ = v === 'NaN', isTypo = v === 'Nwe Yrok' && j === 2;
+      let col = i === 0 ? MUTED : INK;
+      if (isNaN_ && flagM > 0) col = CORAL;
+      if (isTypo && flagT > 0) col = CORAL;
+      const showFix = fixed[key] && fix > 0.5;
+      T(showFix ? fixed[key] : v, cx[i], y, 32, { font: MONO, color: showFix ? GOLD : col, rise: 0 }, ra);
+      if ((isNaN_ && flagM > 0 && !showFix) || (isTypo && flagT > 0 && !showFix)) {
+        const w = measure(v, 32, 400, MONO);
+        ctx.save(); ctx.globalAlpha *= (isNaN_ ? flagM : flagT); ctx.strokeStyle = CORAL; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.roundRect(cx[i] - 12, y - 36, w + 24, 50, 8); ctx.stroke(); ctx.restore();
+      }
+    });
+    if (!dup || ra > 0.02) line(M, y + 22, W - M, y + 22, 'rgba(243,238,230,0.07)', 1);
+    y += hgt;
+  });
+  ctx.restore();
+  // time-spent bar
+  const kb = rv(lt, 24.3 - b, 0.8);
+  if (kb > 0) {
+    const by = 1420, segs = [0.07, 0.08, 0.55, 0.1, 0.08, 0.07, 0.05];
+    T('WHERE THE TIME GOES', M, by - 40, 22, { weight: 600, ls: 5, color: MUTED }, kb);
+    let x = M;
+    segs.forEach((sv, i) => {
+      const w = (W - 2 * M) * sv * kb;
+      ctx.save(); ctx.globalAlpha = kb; ctx.fillStyle = i === 2 ? GOLD : 'rgba(243,238,230,0.16)';
+      ctx.fillRect(x, by, Math.max(0, w - 4), 14); ctx.restore();
+      x += (W - 2 * M) * sv;
+    });
+    T('cleaning', M + (W - 2 * M) * 0.15, by + 58, 30, { weight: 500, color: GOLD }, rv(lt, 24.9 - b, 0.6));
+  }
+}
+
+function plotFrame(x0, y0, x1, y1, k, xl, yl) {
+  line(x0, y1, x1, y1, HAIR, 2, k); line(x0, y1, x0, y0, HAIR, 2, k);
+  T(xl, x1, y1 + 46, 22, { weight: 600, ls: 4, color: MUTED, align: 'right' }, k);
+  ctx.save(); ctx.translate(x0 - 24, y0); ctx.rotate(-Math.PI / 2); T(yl, 0, 0, 22, { weight: 600, ls: 4, color: MUTED, align: 'right', rise: 0 }, k); ctx.restore();
+}
+function sceneExplore(lt, t) {
+  header(lt, 4);
+  const b = 26.4, x0 = M + 40, x1 = W - M, y0 = 700, y1 = 1420;
+  plotFrame(x0, y0, x1, y1, rv(lt, 0.8, 0.8), 'MONTHS AS CUSTOMER', 'TICKETS');
+  const r = rng(5);
+  for (let i = 0; i < 70; i++) {
+    const u = r(), noise = (r() - 0.5) * 0.32;
+    const px = lerp(x0 + 30, x1 - 30, u), py = lerp(y1 - 40, y0 + 60, clamp(0.12 + u * 0.66 + noise));
+    const k = rv(lt, (28.16 - b) + i * 0.014, 0.5);
+    dot(px, py, 7 * k, INK, 0.75 * k);
+  }
+  // trend
+  line(x0 + 20, lerp(y1 - 40, y0 + 60, 0.1), x1 - 20, lerp(y1 - 40, y0 + 60, 0.8), GOLD, 4, inout((lt - (29.52 - b)) / 0.9));
+  if (lt > 29.84 - b) T('pattern', x1 - 20, lerp(y1 - 40, y0 + 60, 0.8) - 30, 30, { weight: 500, color: GOLD, align: 'right' }, rv(lt, 30.1 - b, 0.6));
+  // outlier
+  const ox = x0 + 140, oy = y0 + 90, ko = rv(lt, 30.56 - b, 0.6);
+  if (ko > 0) {
+    dot(ox, oy, 9, CORAL, ko);
+    ctx.save(); ctx.globalAlpha = ko * (0.6 + 0.4 * Math.sin(lt * 5)); ctx.strokeStyle = CORAL; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(ox, oy, 30 + 6 * Math.sin(lt * 5), 0, 7); ctx.stroke(); ctx.restore();
+    T('outlier', ox + 50, oy + 10, 30, { weight: 500, color: CORAL }, ko);
+  }
+}
+
+function sceneModel(lt, t) {
+  header(lt, 5);
+  const b = 31.84, x0 = M + 40, x1 = W - M, y0 = 690, y1 = 1180;
+  plotFrame(x0, y0, x1, y1, rv(lt, 0.6, 0.8), 'USAGE', 'FRUSTRATION');
+  const boundary = u => lerp(y1 - 40, y0 + 30, 0.95 - 0.9 * u + 0.12 * Math.sin(u * 5));
+  const r = rng(21);
+  // shading
+  const sh = inout((lt - (34.2 - b)) / 1.2);
+  if (sh > 0) {
+    ctx.save(); ctx.globalAlpha = 0.07 * sh; ctx.fillStyle = CORAL; ctx.beginPath(); ctx.moveTo(x0, y0);
+    for (let s = 0; s <= 40; s++) { const u = s / 40; ctx.lineTo(lerp(x0, x1, u), boundary(u)); }
+    ctx.lineTo(x0, y0); ctx.closePath(); ctx.fill(); ctx.restore();
+  }
+  for (let i = 0; i < 80; i++) {
+    const u = r(), v = r();
+    const px = lerp(x0 + 20, x1 - 20, u), py = lerp(y1 - 20, y0 + 20, v);
+    const leave = py < boundary(u) - 10 * (r() - 0.5);
+    const c = rv(lt, (33.6 - b) + i * 0.012, 0.5);
+    const col = c > 0.5 ? (leave ? CORAL : TEAL) : INK;
+    dot(px, py, 7, col, rv(lt, 0.4 + i * 0.006, 0.5) * 0.85);
+  }
+  const p = inout((lt - (34.0 - b)) / 1.2);
+  if (p > 0) {
+    ctx.save(); ctx.strokeStyle = GOLD; ctx.lineWidth = 4; ctx.beginPath();
+    for (let s = 0; s <= 60 * p; s++) { const u = s / 60; s ? ctx.lineTo(lerp(x0, x1, u), boundary(u)) : ctx.moveTo(lerp(x0, x1, u), boundary(u)); }
+    ctx.stroke(); ctx.restore();
+  }
+  const kl = rv(lt, 34.4 - b, 0.6);
+  dot(x0 + 20, y1 + 70, 8, TEAL, kl); T('stays', x0 + 40, y1 + 80, 28, { color: MUTED }, kl);
+  dot(x0 + 200, y1 + 70, 8, CORAL, kl); T('leaves', x0 + 220, y1 + 80, 28, { color: MUTED }, kl);
+  // customer card
+  const kc = rv(lt, 35.6 - b, 0.9);
+  if (kc > 0) {
+    ctx.save(); ctx.globalAlpha = kc; ctx.translate(0, (1 - kc) * 40);
+    ctx.fillStyle = 'rgba(243,238,230,0.04)'; ctx.strokeStyle = HAIR; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(M, 1310, W - 2 * M, 190, 20); ctx.fill(); ctx.stroke();
+    T('CUSTOMER #2041', M + 40, 1370, 22, { weight: 600, ls: 4, color: MUTED, rise: 0 });
+    T('Risk of leaving', M + 40, 1440, 40, { weight: 300, font: DISP, rise: 0 });
+    const pct = Math.round(82 * expo((lt - (35.9 - b)) / 1.2));
+    T(pct + '%', W - M - 40, 1460, 110, { weight: 200, font: DISP, color: CORAL, align: 'right', rise: 0 });
+    ctx.restore();
+  }
+}
+
+function sceneTest(lt, t) {
+  header(lt, 6);
+  const b = 37.84, y = 790;
+  const split = inout((lt - (38.64 - b)) / 0.7), drop = inout((lt - (39.24 - b)) / 0.9);
+  const kb = rv(lt, 0.6, 0.8);
+  for (let i = 0; i < 50; i++) {
+    const test = i >= 40;
+    let x = M + i * ((W - 2 * M) / 50) + (test ? 30 * split : 0);
+    let yy = y + (test ? 170 * drop : 0);
+    if (test) x = lerp(x, M + 300 + (i - 40) * 22 + 30, drop);
+    ctx.save(); ctx.globalAlpha = kb; ctx.fillStyle = test && split > 0.3 ? GOLD : 'rgba(243,238,230,0.55)';
+    ctx.fillRect(x, yy, 12, 56); ctx.restore();
+  }
+  T('TRAIN · 80%', M, y + 110, 22, { weight: 600, ls: 4, color: MUTED }, kb * clamp(split * 2));
+  T('UNSEEN · 20%', M + 300 + 30, y + 170 + 110, 22, { weight: 600, ls: 4, color: GOLD }, clamp(drop * 2));
+  // score
+  const ks = rv(lt, 39.8 - b, 0.9);
+  if (ks > 0) {
+    const pct = Math.round(91 * expo((lt - (39.8 - b)) / 1.4));
+    T(pct + '%', M - 6, 1220, 170, { weight: 200, font: DISP, color: INK }, ks);
+    T('ACCURACY ON DATA IT HAS NEVER SEEN', M, 1270, 22, { weight: 600, ls: 4, color: MUTED }, ks);
+  }
+  // past vs future
+  const kp = rv(lt, 40.96 - b, 0.8);
+  if (kp > 0) {
+    const x0 = M, x1 = W - M, yb = 1540, mid = lerp(x0, x1, 0.55);
+    const f = u => yb - 40 - 50 * Math.sin(u * 7) - 30 * u;
+    ctx.save(); ctx.globalAlpha = kp; ctx.lineWidth = 3;
+    ctx.strokeStyle = INK; ctx.beginPath();
+    for (let s = 0; s <= 40; s++) { const u = s / 40 * 0.55; const xx = lerp(x0, x1, u); s ? ctx.lineTo(xx, f(u)) : ctx.moveTo(xx, f(u)); } ctx.stroke();
+    const pf = inout((lt - (41.6 - b)) / 1.0);
+    ctx.setLineDash([10, 10]); ctx.strokeStyle = CORAL; ctx.beginPath();
+    for (let s = 0; s <= 30 * pf; s++) { const u = 0.55 + s / 30 * 0.45; const xx = lerp(x0, x1, u); const yy = f(0.55) + (u - 0.55) * 160; s ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); } ctx.stroke();
+    ctx.setLineDash([4, 8]); ctx.strokeStyle = HAIR; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(mid, yb - 160); ctx.lineTo(mid, yb + 10); ctx.stroke();
+    ctx.restore();
+    T('PAST', mid - 20, yb - 170, 20, { weight: 600, ls: 4, color: MUTED, align: 'right' }, kp);
+    T('FUTURE', mid + 20, yb - 170, 20, { weight: 600, ls: 4, color: CORAL }, kp);
+  }
+}
+
+function sceneTell(lt, t) {
+  header(lt, 7);
+  const b = 43.92;
+  // decimal noise
+  const kn = rv(lt, 44.72 - b, 0.6), dim = 1 - 0.85 * inout((lt - (46.0 - b)) / 0.8);
+  if (kn > 0) {
+    ctx.save(); ctx.globalAlpha = kn * dim * 0.55;
+    ctx.font = `400 26px ${MONO}`; ctx.fillStyle = MUTED; ctx.textAlign = 'left';
+    for (let j = 0; j < 16; j++) {
+      let s = ''; for (let i = 0; i < 5; i++) s += (hash(j * 10 + i + 3)).toFixed(6).slice(0, 8) + '  ';
+      ctx.fillText(s, M, 720 + j * 46);
+    }
+    ctx.restore();
+  }
+  // clean bar chart
+  const kc = rv(lt, 46.0 - b, 0.8);
+  if (kc > 0) {
+    const data = [['Annual', 0.18], ['2-year', 0.12], ['Monthly', 0.56], ['Trial', 0.31]];
+    const x0 = M, y1 = 1360, bw = 150, gap = (W - 2 * M - 4 * bw) / 3;
+    T('CHURN BY PLAN', M, 760, 22, { weight: 600, ls: 5, color: MUTED }, kc);
+    data.forEach(([lab, v], i) => {
+      const h = 520 * v * inout((lt - (46.1 - b) - i * 0.08) / 0.9);
+      const x = x0 + i * (bw + gap);
+      ctx.save(); ctx.globalAlpha = kc; ctx.fillStyle = i === 2 ? GOLD : 'rgba(243,238,230,0.16)'; ctx.fillRect(x, y1 - h, bw, h); ctx.restore();
+      T(lab, x + bw / 2, y1 + 50, 28, { color: i === 2 ? GOLD : MUTED, align: 'center', weight: 500 }, kc);
+      if (i === 2) T(Math.round(v * 100 * clamp(h / (520 * v))) + '%', x + bw / 2, y1 - h - 24, 44, { weight: 300, font: DISP, color: GOLD, align: 'center', rise: 0 }, kc);
+    });
+    line(M, y1, W - M, y1, HAIR, 2, kc);
+    const ka = rv(lt, 47.2 - b, 0.8);
+    T('→ Move monthly users to annual plans', M, 1500, 38, { weight: 400, color: INK }, ka);
+  }
+}
+
+function sceneLoop(lt, t) {
+  const b = 48.56, cx = W / 2, cy = 1040, R = 330;
+  const kr = inout(lt / 0.9);
+  ctx.save(); ctx.strokeStyle = HAIR; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * kr); ctx.stroke(); ctx.restore();
+  STEPS.forEach(([n], i) => {
+    const a = -Math.PI / 2 + i / 7 * Math.PI * 2;
+    const k = rv(lt, 0.1 + i * 0.08, 0.6);
+    const x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R;
+    dot(x, y, 9, INK, k);
+    const lx = cx + Math.cos(a) * (R + 62), ly = cy + Math.sin(a) * (R + 62) + 10;
+    T(n.toUpperCase(), lx, ly, 22, { weight: 600, ls: 4, color: MUTED, align: Math.abs(Math.cos(a)) < 0.2 ? 'center' : Math.cos(a) > 0 ? 'left' : 'right', rise: 0 }, k);
+  });
+  // comet
+  const ca = -Math.PI / 2 + (lt * 0.9) * Math.PI * 2 / 3;
+  for (let i = 0; i < 18; i++) { const aa = ca - i * 0.035; dot(cx + Math.cos(aa) * R, cy + Math.sin(aa) * R, 8 - i * 0.35, GOLD, (1 - i / 18) * kr); }
+  T('Ship.', cx, cy - 70, 80, { weight: 300, font: DISP, align: 'center' }, rv(lt, 48.8 - b, 0.7));
+  T('Monitor.', cx, cy + 25, 80, { weight: 300, font: DISP, align: 'center' }, rv(lt, 49.64 - b, 0.7));
+  T('Repeat.', cx, cy + 120, 80, { weight: 300, font: DISP, align: 'center', color: GOLD }, rv(lt, 50.32 - b, 0.7));
+  T('THE LOOP', M, 420, 26, { weight: 600, ls: 6, color: GOLD }, rv(lt, 0, 0.8));
+  T('It never really ends.', M - 4, 520, 76, { weight: 300, font: DISP }, rv(lt, 0.2, 0.9));
+}
+
+function sceneClose(lt, t) {
+  const b = 51.36;
+  const dimA = 1 - 0.6 * inout((lt - (54.16 - b)) / 0.6);
+  ctx.save(); ctx.globalAlpha = dimA;
+  T('Great data science', M - 4, 640, 64, { weight: 300, font: DISP, color: MUTED }, rv(lt, 0.0, 0.9));
+  T('doesn’t end with', M - 4, 740, 64, { weight: 300, font: DISP, color: MUTED }, rv(lt, 52.56 - b, 0.9));
+  T('an answer.', M - 4, 840, 64, { weight: 400, font: DISP }, rv(lt, 53.4 - b, 0.9));
+  ctx.restore();
+  T('It ends with', M - 4, 1060, 64, { weight: 300, font: DISP }, rv(lt, 54.16 - b, 0.9));
+  T('a better', M - 8, 1210, 150, { weight: 200, font: DISP }, rv(lt, 54.76 - b, 1.0));
+  T('question.', M - 8, 1360, 150, { weight: 300, font: DISP, color: GOLD }, rv(lt, 55.2 - b, 1.0));
+  line(M, 1410, W - M, 1410, GOLD, 2, inout((lt - (55.6 - b)) / 1.2));
+  const fo = clamp((t - (END - 0.6)) / 0.6);
+  if (fo > 0) { ctx.fillStyle = `rgba(0,0,0,${fo})`; ctx.fillRect(0, 0, W, H); }
+}
+
+const SCENES = [
+  { s: 0.00, e: 5.68, d: sceneIntro },
+  { s: 5.68, e: 11.92, d: sceneAsk },
+  { s: 11.92, e: 17.92, d: sceneCollect },
+  { s: 17.92, e: 26.40, d: sceneClean },
+  { s: 26.40, e: 31.84, d: sceneExplore },
+  { s: 31.84, e: 37.84, d: sceneModel },
+  { s: 37.84, e: 43.92, d: sceneTest },
+  { s: 43.92, e: 48.56, d: sceneTell },
+  { s: 48.56, e: 51.36, d: sceneLoop },
+  { s: 51.36, e: END, d: sceneClose },
+];
+
+window.DURATION = END;
+window.renderAt = function (t) {
+  ctx.save();
+  backdrop(t);
+  let i = SCENES.findIndex(s => t >= s.s && t < s.e); if (i < 0) i = SCENES.length - 1;
+  const sc = SCENES[i];
+  // outgoing fade (last 0.3s), with a gentle push
+  const XF = 0.32, lt = t - sc.s;
+  const out = clamp((t - (sc.e - XF)) / XF);
+  const push = 1 + 0.012 * inout(lt / (sc.e - sc.s));
+  ctx.save(); ctx.globalAlpha = 1 - out;
+  ctx.translate(W / 2, H / 2); ctx.scale(push, push); ctx.translate(-W / 2, -H / 2 - out * 30);
+  sc.d(lt, t, sc.s); ctx.restore();
+  chrome(t);
+  captions(t);
+  finish(t);
+  ctx.restore();
+};
+window.ready = Promise.all(['200 100px "Inter Display"', '300 100px "Inter Display"', '400 100px "Inter Display"', 'italic 300 100px "Inter Display"', '100 100px "Inter Display"', '500 50px Inter', '600 24px Inter', '700 24px Inter'].map(f => document.fonts.load(f))).then(() => true);
+</script>
+</body></html>
