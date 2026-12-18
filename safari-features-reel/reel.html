@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style>
+</head><body>
+<canvas id="c" width="1080" height="1920"></canvas>
+<script src="words.js"></script>
+<script>
+// ======================= Safari hidden features reel =======================
+const W = 1080, H = 1920;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const SANS = 'Inter, sans-serif', DISP = '"Inter Display", Inter, sans-serif';
+const BLUE = '#0a84ff', IOSBLUE = '#007aff';
+const TAIL = 1.4, END = WORDS[WORDS.length - 1][2] + TAIL;
+
+// ---------- math ----------
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const expo = t => { t = clamp(t); return t === 1 ? 1 : 1 - Math.pow(2, -10 * t); };
+const inout = t => { t = clamp(t); return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+const spring = t => { t = clamp(t); return 1 - Math.exp(-6 * t) * Math.cos(9 * t); };
+const rv = (t, at, d = 0.6) => expo((t - at) / d);
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+// ---------- drawing helpers (work on any ctx `c`) ----------
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect(x, y, w, h, r); }
+function txt(c, s, x, y, size, o = {}) {
+  const { color = '#000', weight = 400, align = 'left', font = SANS, base = 'alphabetic', alpha = 1, ls = 0 } = o;
+  if (alpha <= 0) return;
+  c.save(); c.globalAlpha *= alpha; c.font = `${weight} ${size}px ${font}`; c.letterSpacing = ls + 'px';
+  c.fillStyle = color; c.textAlign = align; c.textBaseline = base; c.fillText(s, x, y); c.restore();
+}
+function circle(c, x, y, r, fill) { c.fillStyle = fill; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
+
+// ======================= iPhone =======================
+// Screen content is drawn in iPhone points: 390 x 844.
+const PT_W = 390, PT_H = 844;
+function iphone(cx, cy, h, drawScreen, o = {}) {
+  const { rot = 0, alpha = 1, scale = 1 } = o;
+  const w = h * 0.488, R = w * 0.175;
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.translate(cx, cy); ctx.rotate(rot); ctx.scale(scale, scale);
+  // shadow
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,0.55)'; ctx.shadowBlur = 90; ctx.shadowOffsetY = 50;
+  ctx.fillStyle = '#1a1a1c'; rr(ctx, -w / 2, -h / 2, w, h, R); ctx.fill(); ctx.restore();
+  // titanium frame
+  const fg = ctx.createLinearGradient(-w / 2, -h / 2, w / 2, h / 2);
+  fg.addColorStop(0, '#8d8a86'); fg.addColorStop(0.25, '#3b3a39'); fg.addColorStop(0.5, '#6e6b67'); fg.addColorStop(0.75, '#2c2b2a'); fg.addColorStop(1, '#7c7975');
+  ctx.fillStyle = fg; rr(ctx, -w / 2, -h / 2, w, h, R); ctx.fill();
+  // side buttons
+  ctx.fillStyle = '#4a4846';
+  rr(ctx, -w / 2 - 5, -h * 0.28, 6, h * 0.045, 3); ctx.fill();
+  rr(ctx, -w / 2 - 5, -h * 0.2, 6, h * 0.07, 3); ctx.fill();
+  rr(ctx, -w / 2 - 5, -h * 0.11, 6, h * 0.07, 3); ctx.fill();
+  rr(ctx, w / 2 - 1, -h * 0.17, 6, h * 0.1, 3); ctx.fill();
+  // black bezel
+  const b = w * 0.022; ctx.fillStyle = '#050505'; rr(ctx, -w / 2 + b, -h / 2 + b, w - 2 * b, h - 2 * b, R - b); ctx.fill();
+  // screen
+  const s = w * 0.045, sw = w - 2 * s, sh = h - 2 * s;
+  ctx.save(); rr(ctx, -w / 2 + s, -h / 2 + s, sw, sh, R - s); ctx.clip();
+  ctx.translate(-w / 2 + s, -h / 2 + s); ctx.scale(sw / PT_W, sh / PT_H);
+  drawScreen(ctx);
+  // dynamic island
+  ctx.fillStyle = '#000'; rr(ctx, 195 - 62, 11, 124, 36, 18); ctx.fill();
+  // glass sheen
+  const gl = ctx.createLinearGradient(0, 0, PT_W, PT_H);
+  gl.addColorStop(0, 'rgba(255,255,255,0.10)'); gl.addColorStop(0.35, 'rgba(255,255,255,0)'); gl.addColorStop(1, 'rgba(255,255,255,0.03)');
+  ctx.fillStyle = gl; ctx.fillRect(0, 0, PT_W, PT_H);
+  ctx.restore();
+  ctx.restore();
+}
+
+// ---------- iOS chrome ----------
+function statusBar(c, dark = false) {
+  const col = dark ? '#fff' : '#000';
+  txt(c, '9:41', 54, 37, 17, { weight: 600, color: col, align: 'center' });
+  // signal
+  c.fillStyle = col; for (let i = 0; i < 4; i++) { rr(c, 288 + i * 6, 33 - (i + 1) * 3, 4, (i + 1) * 3, 1); c.fill(); }
+  // wifi
+  c.strokeStyle = col; c.lineWidth = 2.2; c.lineCap = 'round';
+  for (let i = 0; i < 3; i++) { c.beginPath(); c.arc(324, 35, 3 + i * 4, -Math.PI * 0.75, -Math.PI * 0.25); c.stroke(); }
+  // battery
+  c.lineWidth = 1.2; c.globalAlpha = 0.45; rr(c, 340, 23, 26, 13, 4); c.stroke(); c.globalAlpha = 1;
+  rr(c, 342, 25, 20, 9, 2.5); c.fill(); rr(c, 367, 27, 2, 5, 1); c.fill();
+}
+function homeBar(c, dark = false) { c.fillStyle = dark ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.85)'; rr(c, 195 - 67, 830, 134, 5, 3); c.fill(); }
+
+function glass(c, x, y, w, h, r, dark = false, a = 1) {
+  c.save(); c.globalAlpha *= a;
+  c.shadowColor = 'rgba(0,0,0,0.18)'; c.shadowBlur = 24; c.shadowOffsetY = 6;
+  c.fillStyle = dark ? 'rgba(44,44,48,0.88)' : 'rgba(250,250,252,0.92)'; rr(c, x, y, w, h, r); c.fill();
+  c.shadowColor = 'transparent';
+  c.strokeStyle = dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.9)'; c.lineWidth = 1; c.stroke();
+  c.restore();
+}
+function pageMenuIcon(c, x, y, col = '#1c1c1e') {
+  c.strokeStyle = col; c.lineWidth = 2.2; c.lineCap = 'round';
+  c.beginPath(); c.moveTo(x - 8, y - 5); c.lineTo(x + 8, y - 5); c.moveTo(x - 8, y + 1); c.lineTo(x + 8, y + 1); c.moveTo(x - 8, y + 7); c.lineTo(x + 2, y + 7); c.stroke();
+}
+// Safari bottom toolbar (compact, iOS 26 style)
+function safariBar(c, domain, o = {}) {
+  const { dark = false, hidingIcon = false } = o;
+  const fg = dark ? '#f2f2f7' : '#1c1c1e';
+  glass(c, 16, 768, 48, 48, 24, dark);
+  c.strokeStyle = fg; c.lineWidth = 2.6; c.lineCap = 'round'; c.lineJoin = 'round';
+  c.beginPath(); c.moveTo(44, 782); c.lineTo(35, 792); c.lineTo(44, 802); c.stroke();
+  glass(c, 72, 768, 246, 48, 24, dark);
+  pageMenuIcon(c, 98, 791, fg);
+  if (hidingIcon) { c.strokeStyle = IOSBLUE; c.lineWidth = 2; c.beginPath(); c.ellipse(120, 792, 8, 5, 0, 0, 7); c.moveTo(112, 799); c.lineTo(128, 785); c.stroke(); }
+  txt(c, domain, 195, 798, 16, { weight: 500, color: fg, align: 'center' });
+  c.strokeStyle = fg; c.lineWidth = 2; c.beginPath(); c.arc(294, 792, 7, -Math.PI * 0.2, Math.PI * 1.5); c.stroke();
+  glass(c, 326, 768, 48, 48, 24, dark);
+  for (let i = -1; i <= 1; i++) circle(c, 350 + i * 7, 792, 2.2, fg);
+}
+const MENU_ITEMS = ['Notify Me', 'Hide Distracting Items', 'Listen to Page', 'Show Reader', 'Translate', 'Website Settings'];
+function pageMenu(c, k, hl = -1, hlK = 0, dark = false) {
+  if (k <= 0) return;
+  c.save();
+  c.globalAlpha *= clamp(k * 1.5);
+  // grow from the page-menu button
+  c.translate(98, 768); c.scale(lerp(0.4, 1, k), lerp(0.4, 1, k)); c.translate(-98, -768);
+  const x = 16, y = 444, w = 300, ih = 50;
+  glass(c, x, y, w, ih * MENU_ITEMS.length + 12, 26, dark);
+  MENU_ITEMS.forEach((it, i) => {
+    const yy = y + 6 + i * ih;
+    if (i === hl && hlK > 0) { c.fillStyle = `rgba(120,120,128,${0.22 * hlK})`; rr(c, x + 6, yy, w - 12, ih, 16); c.fill(); }
+    txt(c, it, x + 54, yy + 32, 17, { color: dark ? '#fff' : '#1c1c1e', weight: i === hl ? 600 : 400 });
+    // tiny glyph
+    c.strokeStyle = i === 0 ? IOSBLUE : (dark ? '#ddd' : '#3a3a3c'); c.lineWidth = 1.8;
+    const gx = x + 30, gy = yy + 26;
+    c.beginPath();
+    if (i === 0) { c.moveTo(gx - 6, gy + 5); c.quadraticCurveTo(gx - 6, gy - 8, gx, gy - 8); c.quadraticCurveTo(gx + 6, gy - 8, gx + 6, gy + 5); c.lineTo(gx - 8, gy + 5); c.lineTo(gx + 8, gy + 5); c.moveTo(gx - 2, gy + 8); c.lineTo(gx + 2, gy + 8); }
+    else if (i === 1) { c.ellipse(gx, gy, 9, 6, 0, 0, 7); c.moveTo(gx - 9, gy + 8); c.lineTo(gx + 9, gy - 8); }
+    else if (i === 2) { c.moveTo(gx - 7, gy - 3); c.lineTo(gx - 3, gy - 3); c.lineTo(gx + 3, gy - 8); c.lineTo(gx + 3, gy + 8); c.lineTo(gx - 3, gy + 3); c.lineTo(gx - 7, gy + 3); c.closePath(); }
+    else if (i === 3) { c.rect(gx - 7, gy - 8, 14, 16); c.moveTo(gx - 4, gy - 3); c.lineTo(gx + 4, gy - 3); c.moveTo(gx - 4, gy + 2); c.lineTo(gx + 4, gy + 2); }
+    else if (i === 4) { c.rect(gx - 8, gy - 7, 10, 10); c.rect(gx - 2, gy - 1, 10, 10); }
+    else { c.arc(gx, gy, 7, 0, 7); c.moveTo(gx + 3, gy); c.arc(gx, gy, 3, 0, 7); }
+    c.stroke();
+    if (i < MENU_ITEMS.length - 1) { c.fillStyle = dark ? 'rgba(255,255,255,.08)' : 'rgba(0,0,0,.06)'; c.fillRect(x + 54, yy + ih - 0.5, w - 70, 1); }
+  });
+  c.restore();
+}
+// touch indicator in screen points
+function touch(c, x, y, t, at, hold = 0) {
+  const d = t - at; if (d < -0.25 || d > 0.55 + hold) return;
+  const a = d < 0 ? clamp((d + 0.25) / 0.25) : clamp(1 - (d - hold - 0.25) / 0.3);
+  c.save(); c.globalAlpha = a;
+  c.fillStyle = 'rgba(255,255,255,0.55)'; c.strokeStyle = 'rgba(0,0,0,0.25)'; c.lineWidth = 1.5;
+  const pr = d < 0 ? 24 : lerp(24, 20, clamp(d / 0.1));
+  c.beginPath(); c.arc(x, y, pr, 0, 7); c.fill(); c.stroke();
+  if (d > 0) { const r = clamp(d / 0.45); c.strokeStyle = `rgba(255,255,255,${0.8 * (1 - r)})`; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 20 + r * 30, 0, 7); c.stroke(); }
+  if (hold > 0 && d > 0 && d < hold + 0.1) { c.strokeStyle = IOSBLUE; c.lineWidth = 4; c.beginPath(); c.arc(x, y, 30, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(d / hold)); c.stroke(); }
+  c.restore();
+}
+function safariIcon(c, x, y, s) {
+  c.save(); c.translate(x, y); c.scale(s, s);
+  const g = c.createLinearGradient(0, -60, 0, 60); g.addColorStop(0, '#ffffff'); g.addColorStop(1, '#dfe3ea');
+  c.fillStyle = g; rr(c, -60, -60, 120, 120, 27); c.fill();
+  const d = c.createLinearGradient(0, -48, 0, 48); d.addColorStop(0, '#1fd1f9'); d.addColorStop(1, '#0a5cff');
+  c.fillStyle = d; c.beginPath(); c.arc(0, 0, 48, 0, 7); c.fill();
+  c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 1.5;
+  for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2, r1 = i % 4 ? 42 : 38; c.beginPath(); c.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); c.lineTo(Math.cos(a) * 45, Math.sin(a) * 45); c.stroke(); }
+  c.rotate(Math.PI / 4);
+  c.fillStyle = '#ff3b30'; c.beginPath(); c.moveTo(0, -36); c.lineTo(6, 0); c.lineTo(-6, 0); c.closePath(); c.fill();
+  c.fillStyle = '#fff'; c.beginPath(); c.moveTo(0, 36); c.lineTo(6, 0); c.lineTo(-6, 0); c.closePath(); c.fill();
+  c.restore();
+}
+
+// ---------- fake web pages ----------
+function headphones(c, x, y, s, col1 = '#2b2d42', col2 = '#8d99ae') {
+  c.save(); c.translate(x, y); c.scale(s, s);
+  c.strokeStyle = col1; c.lineWidth = 12; c.lineCap = 'round';
+  c.beginPath(); c.arc(0, 10, 62, Math.PI * 1.08, Math.PI * 1.92); c.stroke();
+  c.fillStyle = col1; rr(c, -78, 0, 34, 62, 14); c.fill(); rr(c, 44, 0, 34, 62, 14); c.fill();
+  c.fillStyle = col2; rr(c, -72, 10, 18, 42, 8); c.fill(); rr(c, 54, 10, 18, 42, 8); c.fill();
+  c.restore();
+}
+function shopPage(c, t, o = {}) {
+  const { restock = 0 } = o;
+  c.fillStyle = '#fff'; c.fillRect(0, 0, PT_W, PT_H);
+  txt(c, 'LUMEN', 24, 92, 20, { weight: 800, ls: 4, color: '#111' });
+  c.fillStyle = '#111'; for (let i = 0; i < 3; i++) c.fillRect(346, 78 + i * 7, 20, 2.2);
+  const g = c.createLinearGradient(0, 120, 0, 430); g.addColorStop(0, '#eef1f6'); g.addColorStop(1, '#dde3ee');
+  c.fillStyle = g; rr(c, 20, 116, 350, 316, 26); c.fill();
+  headphones(c, 195, 260, 1.25 + 0.02 * Math.sin(t * 1.5));
+  txt(c, 'Aura Wireless', 24, 476, 26, { weight: 700, color: '#111' });
+  txt(c, 'Noise-cancelling headphones', 24, 502, 15, { color: '#6e6e73' });
+  const price = restock > 0.5 ? '$199' : '$249';
+  txt(c, price, 24, 548, 26, { weight: 600, color: '#111' });
+  if (restock > 0.5) txt(c, '$249', 92, 548, 18, { color: '#8e8e93' });
+  const badgeCol = restock > 0.5 ? '#34c759' : '#ff3b30';
+  c.fillStyle = badgeCol + '22'; rr(c, 24, 568, restock > 0.5 ? 92 : 82, 28, 14); c.fill();
+  txt(c, restock > 0.5 ? 'In stock' : 'Sold out', 38, 588, 14, { weight: 600, color: badgeCol });
+  c.fillStyle = restock > 0.5 ? '#111' : '#d1d1d6'; rr(c, 24, 620, 342, 54, 27); c.fill();
+  txt(c, restock > 0.5 ? 'Add to Bag' : 'Unavailable', 195, 653, 17, { weight: 600, color: restock > 0.5 ? '#fff' : '#8e8e93', align: 'center' });
+}
+function articlePage(c, t, o = {}) {
+  const { dark = 0 } = o; // 0..1 adaptive dark blend handled by caller
+  const bg = dark ? '#121214' : '#ffffff', ink = dark ? '#ececf0' : '#111', sub = dark ? '#8e8e93' : '#6e6e73', bar = dark ? '#2c2c30' : '#e5e5ea';
+  c.fillStyle = bg; c.fillRect(0, 0, PT_W, PT_H);
+  txt(c, 'The Daily Read', 24, 92, 19, { weight: 700, color: ink, font: 'DejaVu Serif, serif' });
+  c.fillStyle = bar; c.fillRect(24, 108, 342, 1);
+  txt(c, 'Why cities are', 24, 156, 30, { weight: 700, color: ink, font: 'DejaVu Serif, serif' });
+  txt(c, 'planting tiny forests', 24, 194, 30, { weight: 700, color: ink, font: 'DejaVu Serif, serif' });
+  txt(c, 'By Maya Chen · 6 min read', 24, 226, 14, { color: sub });
+  const g = c.createLinearGradient(24, 250, 366, 450); g.addColorStop(0, dark ? '#1f3a2c' : '#7ccf9a'); g.addColorStop(1, dark ? '#0f2a35' : '#3f8fb4');
+  c.fillStyle = g; rr(c, 24, 246, 342, 190, 18); c.fill();
+  // trees
+  c.fillStyle = dark ? 'rgba(0,0,0,.35)' : 'rgba(10,60,40,.45)';
+  for (let i = 0; i < 7; i++) { const x = 50 + i * 46, h = 50 + (i * 37 % 40); c.beginPath(); c.moveTo(x, 430); c.lineTo(x + 20, 430 - h); c.lineTo(x + 40, 430); c.fill(); }
+  const r = rng(4);
+  for (let i = 0; i < 9; i++) { c.fillStyle = bar; rr(c, 24, 466 + i * 30, i % 4 === 3 ? 200 : 330 + r() * 12, 11, 5); c.fill(); }
+}
+
+// ---------- lock screen ----------
+function lockScreen(c, t, o = {}) {
+  const g = c.createLinearGradient(0, 0, PT_W, PT_H);
+  g.addColorStop(0, '#1b1f4b'); g.addColorStop(0.5, '#5a2a6e'); g.addColorStop(1, '#e0705a');
+  c.fillStyle = g; c.fillRect(0, 0, PT_W, PT_H);
+  const r = c.createRadialGradient(300, 200, 10, 300, 200, 360); r.addColorStop(0, 'rgba(255,190,140,.35)'); r.addColorStop(1, 'rgba(255,190,140,0)');
+  c.fillStyle = r; c.fillRect(0, 0, PT_W, PT_H);
+  statusBar(c, true);
+  txt(c, 'Friday, December 18', 195, 112, 19, { weight: 600, color: 'rgba(255,255,255,.85)', align: 'center' });
+  txt(c, '9:41', 195, 214, 104, { weight: 700, color: 'rgba(255,255,255,.95)', align: 'center', font: DISP });
+  homeBar(c, true);
+}
+function notifCard(c, y, title, body, k) {
+  if (k <= 0) return;
+  c.save(); c.globalAlpha *= clamp(k * 1.4);
+  c.translate(0, (1 - k) * -40);
+  c.fillStyle = 'rgba(255,255,255,0.72)'; rr(c, 12, y, 366, 92, 24); c.fill();
+  safariIcon(c, 44, y + 46, 0.27);
+  txt(c, 'SAFARI · NOTIFY ME', 72, y + 28, 12, { weight: 600, color: 'rgba(0,0,0,.55)', ls: 0.5 });
+  txt(c, 'now', 362, y + 28, 13, { color: 'rgba(0,0,0,.5)', align: 'right' });
+  txt(c, title, 72, y + 52, 16, { weight: 700, color: '#000' });
+  txt(c, body, 72, y + 74, 15, { color: '#1c1c1e' });
+  c.restore();
+}
+
+// ======================= backgrounds & captions =======================
+const THEMES = [
+  ['#0a1a3f', '#2b6cff', '#6b3df5'],   // intro
+  ['#081c34', '#0a84ff', '#33d1ff'],   // notify
+  ['#1d0c2b', '#bf5af2', '#ff375f'],   // hide
+  ['#0b2224', '#30d158', '#64d2ff'],   // listen
+  ['#2a1406', '#ff9f0a', '#ff453a'],   // tabs
+  ['#0e0e12', '#5e5ce6', '#8e8e93'],   // private
+  ['#05060a', '#3a3a5c', '#ffd60a'],   // dark mode
+  ['#0a1a3f', '#2b6cff', '#bf5af2'],   // outro
+];
+function aurora(t, theme, a = 1) {
+  const [base, c1, c2] = theme;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = base; ctx.fillRect(0, 0, W, H);
+  const blobs = [[c1, 0.25, 0.25, 700, 0.6], [c2, 0.8, 0.55, 760, 0.5], [c1, 0.5, 0.95, 640, 0.35]];
+  blobs.forEach(([col, bx, by, r, al], i) => {
+    const x = W * (bx + 0.08 * Math.sin(t * 0.25 + i * 2)), y = H * (by + 0.05 * Math.cos(t * 0.2 + i));
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, hexA(col, al)); g.addColorStop(1, hexA(col, 0));
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  });
+  ctx.restore();
+}
+function hexA(h, a) { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; }
+
+const grain = [];
+for (let g = 0; g < 3; g++) { const c = document.createElement('canvas'); c.width = 270; c.height = 480; const x = c.getContext('2d'), im = x.createImageData(270, 480), r = rng(g + 3); for (let i = 0; i < im.data.length; i += 4) { const v = r() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; } x.putImageData(im, 0, 0); grain.push(c); }
+
+const LINES = [];
+{ let cur = []; WORDS.forEach((w, i) => { cur.push(w); const ch = cur.map(x => x[0]).join(' ').length; if (/[.?!:]$/.test(w[0]) || ch > 20 || i === WORDS.length - 1 || cur.length >= 4) { LINES.push(cur); cur = []; } }); }
+function captions(t) {
+  let L = null;
+  for (let i = 0; i < LINES.length; i++) {
+    const s = LINES[i][0][1] - 0.1, e = LINES[i + 1] ? Math.min(LINES[i + 1][0][1] - 0.1, LINES[i].at(-1)[2] + 0.7) : LINES[i].at(-1)[2] + 1;
+    if (t >= s && t < e) { L = LINES[i]; break; }
+  }
+  if (!L) return;
+  const size = 54, gap = 16, y = 1760;
+  ctx.save(); ctx.font = `700 ${size}px ${SANS}`;
+  const ws = L.map(w => ctx.measureText(w[0]).width), tot = ws.reduce((a, b) => a + b, 0) + gap * (L.length - 1);
+  let x = W / 2 - tot / 2;
+  ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 3;
+  const k = expo((t - L[0][1] + 0.1) / 0.3);
+  L.forEach((w, i) => {
+    const said = t >= w[1], now = said && t < w[2] + 0.1;
+    ctx.globalAlpha = k * (said ? 1 : 0.4);
+    ctx.fillStyle = now ? '#ffffff' : said ? 'rgba(255,255,255,.92)' : '#fff';
+    const lift = now ? 4 : 0;
+    ctx.fillText(w[0], x, y - lift + (1 - k) * 20);
+    x += ws[i] + gap;
+  });
+  ctx.restore();
+}
+
+// ---------- titles ----------
+function featureTitle(lt, n, name, badge, sub, exitK) {
+  const a = 1 - exitK;
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(0, -exitK * 40);
+  const k0 = rv(lt, 0.0, 0.7), k1 = rv(lt, 0.12, 0.8), k2 = rv(lt, 0.35, 0.8);
+  // number + badge
+  ctx.save(); ctx.globalAlpha *= k0;
+  ctx.fillStyle = 'rgba(255,255,255,0.14)'; rr(ctx, 90, 210, 92, 52, 26); ctx.fill();
+  txt(ctx, String(n).padStart(2, '0'), 136, 246, 28, { weight: 700, color: '#fff', align: 'center' });
+  if (badge) {
+    ctx.font = `600 24px ${SANS}`; const bw = ctx.measureText(badge).width + 40;
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 2; rr(ctx, 196, 210, bw, 52, 26); ctx.stroke();
+    txt(ctx, badge, 196 + bw / 2, 245, 24, { weight: 600, color: '#fff', align: 'center' });
+  }
+  ctx.restore();
+  // big name with mask reveal
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 270, W, 140); ctx.clip();
+  txt(ctx, name, 86, 385 + (1 - k1) * 120, 104, { weight: 700, font: DISP, color: '#fff', ls: -2 });
+  ctx.restore();
+  txt(ctx, sub, 90, 460 + (1 - k2) * 20, 38, { weight: 400, color: 'rgba(255,255,255,0.72)', alpha: k2 });
+  ctx.restore();
+}
+
+// ======================= scenes =======================
+// each: draw(lt, t, enterK, exitK) ; phone transform handled via phoneT()
+const PH = { cx: 540, cy: 1150, h: 1010 };
+function phoneAt(enter, exit, screen, extra = {}) {
+  const e = expo(enter), x = inout(exit);
+  const cx = PH.cx + (1 - e) * 760 - x * 760;
+  const rot = (1 - e) * 0.10 - x * 0.10;
+  iphone(cx, PH.cy + (1 - e) * 60, PH.h, screen, { rot, alpha: clamp(e * 1.5) * (1 - x * 0.6), ...extra });
+}
+
+function sIntro(lt, t, en, ex) {
+  const k = rv(lt, 0.1, 1.1);
+  // big icon then phone rises
+  const iconK = spring((lt - 0.05) / 1.0);
+  ctx.save(); ctx.globalAlpha = 1 - inout(ex);
+  ctx.save(); ctx.translate(W / 2, 520); ctx.scale(lerp(0.6, 1, iconK), lerp(0.6, 1, iconK));
+  ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = 50; ctx.shadowOffsetY = 20; safariIcon(ctx, 0, 0, 1.6); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 700, W, 300); ctx.clip();
+  txt(ctx, 'Safari tricks', W / 2, 830 + (1 - rv(lt, 0.4, 0.9)) * 140, 112, { weight: 700, font: DISP, color: '#fff', align: 'center', ls: -2 });
+  txt(ctx, 'hiding in plain sight', W / 2, 920 + (1 - rv(lt, 0.7, 0.9)) * 140, 56, { weight: 300, font: DISP, color: 'rgba(255,255,255,.8)', align: 'center' });
+  ctx.restore();
+  // six dots
+  for (let i = 0; i < 6; i++) {
+    const kk = spring((lt - 3.6 - i * 0.07) / 0.6);
+    if (kk <= 0) continue;
+    ctx.save(); ctx.translate(W / 2 + (i - 2.5) * 120, 1180); ctx.scale(kk, kk);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)'; ctx.beginPath(); ctx.arc(0, 0, 46, 0, 7); ctx.fill();
+    txt(ctx, String(i + 1), 0, 14, 40, { weight: 700, color: '#fff', align: 'center' });
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Notify Me: 4.96 - 18.16
+function sNotify(lt, t, en, ex) {
+  featureTitle(lt, 1, 'Notify Me', 'NEW · iOS 27', 'Safari watches a page for you', ex);
+  const T0 = 4.96;
+  const tMenu = 9.84, tItem = 11.44, tType = 12.48, tDone = 15.9, tLock = 16.3;
+  phoneAt(en, ex, c => {
+    const lock = t > tLock;
+    if (!lock) {
+      shopPage(c, t);
+      statusBar(c);
+      safariBar(c, 'lumen.store');
+      const mk = inout((t - tMenu - 0.15) / 0.35) * (1 - inout((t - tItem - 0.35) / 0.25));
+      pageMenu(c, mk, 0, clamp((t - tItem) / 0.15));
+      // notify sheet
+      const sk = expo((t - tItem - 0.35) / 0.6) * (1 - inout((t - tDone - 0.1) / 0.35));
+      if (sk > 0) {
+        c.fillStyle = `rgba(0,0,0,${0.3 * sk})`; c.fillRect(0, 0, PT_W, PT_H);
+        const y = lerp(PT_H, 330, sk);
+        c.save(); c.shadowColor = 'rgba(0,0,0,.25)'; c.shadowBlur = 30; c.fillStyle = '#f2f2f7'; rr(c, 0, y, PT_W, PT_H - 330 + 40, 34); c.fill(); c.restore();
+        c.fillStyle = '#c7c7cc'; rr(c, 175, y + 8, 40, 5, 3); c.fill();
+        circle(c, 195, y + 58, 26, IOSBLUE + '22');
+        c.strokeStyle = IOSBLUE; c.lineWidth = 2.4; const gx = 195, gy = y + 58; c.beginPath(); c.moveTo(gx - 8, gy + 7); c.quadraticCurveTo(gx - 8, gy - 11, gx, gy - 11); c.quadraticCurveTo(gx + 8, gy - 11, gx + 8, gy + 7); c.lineTo(gx - 11, gy + 7); c.lineTo(gx + 11, gy + 7); c.stroke();
+        txt(c, 'Notify Me', 195, y + 116, 22, { weight: 700, align: 'center', color: '#000' });
+        txt(c, 'Tell Safari what to watch for on this page.', 195, y + 142, 14, { align: 'center', color: '#6e6e73' });
+        c.fillStyle = '#fff'; rr(c, 20, y + 166, 350, 104, 16); c.fill();
+        const full = 'Tell me when it\u2019s back in stock or the price drops.';
+        const n = Math.floor(clamp((t - tType) / 2.6) * full.length);
+        const shown = full.slice(0, n);
+        // wrap in 2 lines
+        c.font = `400 17px ${SANS}`; const words = shown.split(' '); let l1 = '', l2 = '';
+        for (const w of words) { if (!l2 && c.measureText((l1 ? l1 + ' ' : '') + w).width < 310) l1 = l1 ? l1 + ' ' + w : w; else l2 = l2 ? l2 + ' ' + w : w; }
+        txt(c, l1 || ' ', 36, y + 198, 17, { color: '#000' }); txt(c, l2, 36, y + 222, 17, { color: '#000' });
+        if (Math.floor(t * 2.5) % 2 === 0 && n < full.length) { const cw = c.measureText(l2 || l1).width; c.fillStyle = IOSBLUE; c.fillRect(36 + cw + 2, (l2 ? y + 206 : y + 182), 2, 22); }
+        if (!shown) txt(c, 'e.g. \u201cWhen the price drops\u201d', 36, y + 198, 17, { color: '#aeaeb2' });
+        c.fillStyle = '#fff'; rr(c, 20, y + 286, 350, 52, 16); c.fill();
+        txt(c, 'Check', 36, y + 318, 17, { color: '#000' });
+        txt(c, 'Daily \u203a', 352, y + 318, 17, { color: '#8e8e93', align: 'right' });
+        c.fillStyle = IOSBLUE; rr(c, 20, y + 360, 350, 52, 26); c.fill();
+        txt(c, 'Done', 195, y + 392, 17, { weight: 600, color: '#fff', align: 'center' });
+        touch(c, 195, y + 386, t, tDone);
+      }
+      touch(c, 98, 792, t, tMenu);
+      touch(c, 120, 476, t, tItem);
+      homeBar(c);
+    } else {
+      lockScreen(c, t);
+      const nk = spring((t - tLock - 0.25) / 0.8);
+      notifCard(c, 300, 'Aura Wireless is back', 'In stock now \u2014 price dropped to $199', nk);
+    }
+  });
+}
+
+// Hide distracting items: 18.16 - 26.96
+function sHide(lt, t, en, ex) {
+  featureTitle(lt, 2, 'Hide Distractions', 'iOS 18+', 'Make pop-ups disappear for good', ex);
+  const tMenu = 20.64, tItem = 22.32, tTap = 24.4, tGone = 24.75;
+  phoneAt(en, ex, c => {
+    articlePage(c, t);
+    const hideMode = t > tItem + 0.3 && t < 26.4;
+    const gone = inout((t - tGone) / 0.7);
+    // popup overlay
+    if (gone < 1) {
+      c.save(); c.globalAlpha = 1 - gone;
+      c.fillStyle = 'rgba(0,0,0,0.38)'; c.fillRect(0, 0, PT_W, PT_H);
+      const s = 1 - 0.15 * gone;
+      c.translate(195, 470); c.scale(s, s); c.translate(-195, -470);
+      if (gone > 0) c.filter = `blur(${gone * 8}px)`;
+      c.fillStyle = '#fff'; rr(c, 40, 330, 310, 280, 22); c.fill();
+      c.fillStyle = '#ff6b35'; rr(c, 40, 330, 310, 96, [22, 22, 0, 0]); c.fill();
+      txt(c, '50% OFF', 195, 392, 34, { weight: 800, color: '#fff', align: 'center' });
+      txt(c, 'Subscribe to our newsletter', 195, 466, 17, { weight: 600, color: '#111', align: 'center' });
+      txt(c, 'Don\u2019t miss a single story!', 195, 492, 14, { color: '#6e6e73', align: 'center' });
+      c.fillStyle = '#ff6b35'; rr(c, 70, 520, 250, 46, 23); c.fill();
+      txt(c, 'SUBSCRIBE', 195, 549, 15, { weight: 700, color: '#fff', align: 'center' });
+      txt(c, '\u2715', 330, 356, 16, { color: '#fff', align: 'center' });
+      c.filter = 'none';
+      if (hideMode) {
+        const hk = rv(t, tItem + 0.35, 0.4);
+        c.strokeStyle = IOSBLUE; c.lineWidth = 3; c.globalAlpha = (1 - gone) * hk; rr(c, 34, 324, 322, 292, 26); c.stroke();
+        c.fillStyle = IOSBLUE; rr(c, 34, 296, 120, 26, 13); c.fill();
+        txt(c, 'Tap to hide', 94, 314, 13, { weight: 600, color: '#fff', align: 'center' });
+      }
+      c.restore();
+    }
+    // sparkles
+    if (gone > 0 && gone < 1) {
+      const r = rng(9);
+      for (let i = 0; i < 40; i++) { const a = r() * 6.28, d = 40 + r() * 160, s = gone; circle(c, 195 + Math.cos(a) * d * s, 470 + Math.sin(a) * d * 0.8 * s, 2.5 * (1 - s), `rgba(10,132,255,${1 - s})`); }
+    }
+    statusBar(c);
+    if (hideMode) {
+      glass(c, 72, 768, 246, 48, 24);
+      txt(c, 'Hiding items', 170, 798, 16, { weight: 500, color: '#1c1c1e', align: 'center' });
+      circle(c, 290, 792, 15, IOSBLUE);
+      c.strokeStyle = '#fff'; c.lineWidth = 2.4; c.beginPath(); c.moveTo(283, 792); c.lineTo(288, 797); c.lineTo(297, 787); c.stroke();
+      glass(c, 16, 768, 48, 48, 24); glass(c, 326, 768, 48, 48, 24);
+    } else safariBar(c, 'dailyread.news', { hidingIcon: t > 26.4 });
+    pageMenu(c, inout((t - tMenu - 0.15) / 0.35) * (1 - inout((t - tItem - 0.3) / 0.2)), 1, clamp((t - tItem) / 0.15));
+    touch(c, 98, 792, t, tMenu);
+    touch(c, 140, 526, t, tItem);
+    touch(c, 195, 450, t, tTap);
+    touch(c, 290, 792, t, 26.2);
+    homeBar(c);
+  });
+}
+
+// Listen to Page: 26.96 - 32.48
+function sListen(lt, t, en, ex) {
+  featureTitle(lt, 3, 'Listen to Page', null, 'Safari reads articles aloud', ex);
+  const tMenu = 27.5, tItem = 28.3, tLock = 31.0;
+  phoneAt(en, ex, c => {
+    if (t < tLock) {
+      articlePage(c, t);
+      statusBar(c); safariBar(c, 'dailyread.news');
+      pageMenu(c, inout((t - tMenu - 0.1) / 0.3) * (1 - inout((t - tItem - 0.3) / 0.2)), 2, clamp((t - tItem) / 0.15));
+      const pk = spring((t - tItem - 0.45) / 0.7);
+      if (pk > 0) {
+        c.save(); c.translate(195, 732); c.scale(pk, pk); c.translate(-195, -732);
+        glass(c, 40, 706, 310, 52, 26);
+        circle(c, 70, 732, 15, IOSBLUE);
+        c.fillStyle = '#fff'; c.fillRect(64, 725, 4, 14); c.fillRect(72, 725, 4, 14);
+        for (let i = 0; i < 22; i++) { const h = 6 + 16 * Math.abs(Math.sin(t * 6 + i * 0.9)) * (0.4 + 0.6 * Math.abs(Math.sin(i))); c.fillStyle = '#1c1c1e'; rr(c, 98 + i * 8, 732 - h / 2, 4, h, 2); c.fill(); }
+        txt(c, '1\u00d7', 330, 738, 15, { weight: 600, color: '#1c1c1e', align: 'right' });
+        c.restore();
+      }
+      touch(c, 98, 792, t, tMenu);
+      touch(c, 120, 576, t, tItem);
+      homeBar(c);
+    } else {
+      lockScreen(c, t);
+      const k = spring((t - tLock - 0.1) / 0.8);
+      c.save(); c.globalAlpha = clamp(k * 1.4); c.translate(0, (1 - k) * 30);
+      c.fillStyle = 'rgba(255,255,255,0.28)'; rr(c, 12, 520, 366, 180, 28); c.fill();
+      safariIcon(c, 50, 562, 0.3);
+      txt(c, 'Why cities are planting', 84, 556, 15, { weight: 700, color: '#fff' });
+      txt(c, 'tiny forests \u00b7 Listen to Page', 84, 576, 14, { color: 'rgba(255,255,255,.8)' });
+      c.fillStyle = 'rgba(255,255,255,.35)'; rr(c, 32, 606, 326, 5, 3); c.fill();
+      c.fillStyle = '#fff'; rr(c, 32, 606, 326 * (0.18 + (t - tLock) * 0.02), 5, 3); c.fill();
+      // controls
+      c.fillStyle = '#fff';
+      c.beginPath(); c.moveTo(130, 650); c.lineTo(110, 662); c.lineTo(130, 674); c.fill(); c.beginPath(); c.moveTo(112, 650); c.lineTo(92, 662); c.lineTo(112, 674); c.fill();
+      c.fillRect(184, 648, 8, 28); c.fillRect(198, 648, 8, 28);
+      c.beginPath(); c.moveTo(260, 650); c.lineTo(280, 662); c.lineTo(260, 674); c.fill(); c.beginPath(); c.moveTo(278, 650); c.lineTo(298, 662); c.lineTo(278, 674); c.fill();
+      c.restore();
+    }
+  });
+}
+
+// Recently closed tabs: 32.48 - 39.52
+function tabCard(c, x, y, w, h, title, col, a = 1) {
+  c.save(); c.globalAlpha *= a;
+  c.shadowColor = 'rgba(0,0,0,.12)'; c.shadowBlur = 10; c.fillStyle = '#fff'; rr(c, x, y, w, h, 16); c.fill(); c.shadowColor = 'transparent';
+  c.fillStyle = col; rr(c, x, y, w, h * 0.55, [16, 16, 0, 0]); c.fill();
+  c.fillStyle = '#e5e5ea'; for (let i = 0; i < 3; i++) { rr(c, x + 10, y + h * 0.6 + i * 12, w - (i === 2 ? 60 : 20), 6, 3); c.fill(); }
+  txt(c, title, x + 4, y + h + 18, 12, { weight: 600, color: '#1c1c1e' });
+  c.restore();
+}
+function sTabs(lt, t, en, ex) {
+  featureTitle(lt, 4, 'Reopen Closed Tabs', null, 'Long-press the + button', ex);
+  const tClose = 33.5, tHold = 35.88, tMenu = 37.2, tPick = 37.95, tBack = 38.3;
+  phoneAt(en, ex, c => {
+    c.fillStyle = '#f2f2f7'; c.fillRect(0, 0, PT_W, PT_H);
+    statusBar(c);
+    txt(c, '6 Tabs', 195, 92, 17, { weight: 600, color: '#000', align: 'center' });
+    const tabs = [['Recipes', '#ffb347'], ['Flights to Lisbon', '#5ac8fa'], ['Aura Wireless', '#d1d1d6'], ['Tiny forests', '#7ccf9a'], ['Weather', '#64d2ff'], ['Trail maps', '#ff9f0a']];
+    const closed = 1, cw = 166, chh = 200;
+    const out = inout((t - tClose) / 0.45), back = spring((t - tBack) / 0.7);
+    tabs.forEach(([title, col], i) => {
+      let x = 22 + (i % 2) * (cw + 14), y = 120 + Math.floor(i / 2) * (chh + 40);
+      let a = 1;
+      if (i === closed) { x -= out * 260 * (1 - clamp(back)); a = (1 - out) + clamp(back); if (back > 0) { x = lerp(x, 22 + cw + 14, clamp(back)); } }
+      if (i === closed && out >= 1 && back <= 0) return;
+      tabCard(c, x, y, cw, chh, title, col, clamp(a));
+      if (i === closed && back > 0 && back < 1.2) { c.strokeStyle = `rgba(10,132,255,${clamp(1 - (t - tBack) / 1.2)})`; c.lineWidth = 3; rr(c, x - 3, y - 3, cw + 6, chh + 6, 18); c.stroke(); }
+    });
+    touch(c, 280, 260, t, tClose - 0.1);
+    // bottom toolbar
+    glass(c, 0, 756, PT_W, 88, 0);
+    txt(c, '+', 60, 812, 34, { weight: 300, color: IOSBLUE, align: 'center' });
+    txt(c, 'Tab Groups', 195, 806, 16, { weight: 600, color: '#000', align: 'center' });
+    txt(c, 'Done', 330, 806, 17, { weight: 600, color: IOSBLUE, align: 'center' });
+    touch(c, 60, 800, t, tHold, 1.0);
+    // recently closed menu
+    const mk = inout((t - tMenu) / 0.3) * (1 - inout((t - tBack) / 0.25));
+    if (mk > 0) {
+      c.save(); c.globalAlpha = mk; c.translate(40, 740); c.scale(lerp(.5, 1, mk), lerp(.5, 1, mk)); c.translate(-40, -740);
+      glass(c, 20, 500, 290, 236, 22);
+      txt(c, 'RECENTLY CLOSED TABS', 40, 530, 12, { weight: 600, color: '#8e8e93', ls: 0.5 });
+      [['Flights to Lisbon', '#5ac8fa'], ['Movie times near me', '#bf5af2'], ['Cast iron care', '#ff9f0a']].forEach(([s, col], i) => {
+        const yy = 550 + i * 60;
+        if (i === 0) { c.fillStyle = `rgba(120,120,128,${0.2 * clamp((t - tPick) / 0.15)})`; rr(c, 26, yy, 278, 56, 14); c.fill(); }
+        c.fillStyle = col; rr(c, 40, yy + 14, 28, 28, 7); c.fill();
+        txt(c, s, 82, yy + 34, 16, { color: '#1c1c1e', weight: i === 0 ? 600 : 400 });
+      });
+      c.restore();
+    }
+    touch(c, 150, 584, t, tPick);
+    homeBar(c);
+  });
+}
+
+// Locked private browsing: 39.52 - 44.84
+function faceId(c, x, y, k, ok) {
+  c.save(); c.translate(x, y);
+  c.strokeStyle = ok > 0 ? '#34c759' : '#fff'; c.lineWidth = 4; c.lineCap = 'round';
+  const L = 18, S = 40;
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { c.beginPath(); c.moveTo(sx * S, sy * (S - L)); c.lineTo(sx * S, sy * S); c.lineTo(sx * (S - L), sy * S); c.stroke(); });
+  if (ok > 0) { c.beginPath(); c.moveTo(-14, 0); c.lineTo(-3, 12); c.lineTo(16, -12); c.stroke(); }
+  else {
+    c.beginPath(); c.moveTo(-12, -10); c.lineTo(-12, -4); c.moveTo(12, -10); c.lineTo(12, -4); c.moveTo(0, -8); c.lineTo(0, 6); c.lineTo(-4, 6); c.stroke();
+    c.beginPath(); c.arc(0, 8, 13, 0.2 * Math.PI, 0.8 * Math.PI); c.stroke();
+    const sc = (k * 2) % 1; c.strokeStyle = 'rgba(255,255,255,.5)'; c.lineWidth = 2; c.beginPath(); c.moveTo(-36, -36 + sc * 72); c.lineTo(36, -36 + sc * 72); c.stroke();
+  }
+  c.restore();
+}
+function sPrivate(lt, t, en, ex) {
+  featureTitle(lt, 5, 'Lock Private Tabs', null, 'Face ID guards Private Browsing', ex);
+  const tScan = 41.3, tOk = 42.2, tOpen = 42.6;
+  // settings path chip (outside phone)
+  const ck = rv(t, 42.88, 0.6) * (1 - inout(ex));
+  if (ck > 0) {
+    ctx.save(); ctx.globalAlpha = ck; ctx.translate(0, (1 - ck) * 20);
+    ctx.fillStyle = 'rgba(255,255,255,0.14)'; rr(ctx, 90, 500, 900, 64, 32); ctx.fill();
+    txt(ctx, 'Settings \u203a Apps \u203a Safari \u203a Require Face ID', 540, 543, 30, { weight: 600, color: '#fff', align: 'center' });
+    ctx.restore();
+  }
+  phoneAt(en, ex, c => {
+    c.fillStyle = '#1c1c1e'; c.fillRect(0, 0, PT_W, PT_H);
+    statusBar(c, true);
+    txt(c, 'Private', 195, 92, 17, { weight: 600, color: '#fff', align: 'center' });
+    const open = inout((t - tOpen) / 0.6);
+    const cols = ['#5e5ce6', '#ff9f0a', '#30d158', '#ff375f'];
+    for (let i = 0; i < 4; i++) {
+      const x = 22 + (i % 2) * 180, y = 130 + Math.floor(i / 2) * 250;
+      c.save(); if (open < 1) c.filter = `blur(${(1 - open) * 14}px)`;
+      c.fillStyle = '#2c2c2e'; rr(c, x, y, 166, 210, 16); c.fill(); c.fillStyle = cols[i]; rr(c, x, y, 166, 110, [16, 16, 0, 0]); c.fill();
+      c.restore();
+    }
+    if (open < 1) {
+      c.save(); c.globalAlpha = 1 - open;
+      c.fillStyle = 'rgba(28,28,30,.55)'; c.fillRect(0, 110, PT_W, 640);
+      // lock glyph
+      c.strokeStyle = '#fff'; c.lineWidth = 4; c.beginPath(); c.arc(195, 300, 18, Math.PI, 0); c.stroke(); c.fillStyle = '#fff'; rr(c, 171, 300, 48, 38, 8); c.fill();
+      txt(c, 'Private Browsing is Locked', 195, 384, 19, { weight: 700, color: '#fff', align: 'center' });
+      c.fillStyle = 'rgba(255,255,255,.16)'; rr(c, 135, 410, 120, 44, 22); c.fill();
+      txt(c, 'Unlock', 195, 438, 16, { weight: 600, color: '#fff', align: 'center' });
+      const fk = rv(t, tScan, 0.3) * (1 - clamp((t - tOpen) / 0.3));
+      if (fk > 0) { c.globalAlpha = fk; c.fillStyle = 'rgba(0,0,0,.6)'; rr(c, 120, 500, 150, 150, 32); c.fill(); faceId(c, 195, 575, t - tScan, t > tOk ? 1 : 0); }
+      c.restore();
+    }
+    touch(c, 195, 432, t, tScan - 0.3);
+    glass(c, 0, 756, PT_W, 88, 0, true);
+    txt(c, '+', 60, 812, 34, { weight: 300, color: '#fff', align: 'center' });
+    txt(c, 'Done', 330, 806, 17, { weight: 600, color: '#fff', align: 'center' });
+    homeBar(c, true);
+  });
+}
+
+// Adaptive Dark Mode: 44.84 - 52.88
+let offA = null, offB = null;
+function sDark(lt, t, en, ex) {
+  featureTitle(lt, 6, 'Adaptive Dark Mode', 'NEW · iOS 27.3', 'Dark mode for sites that lack it', ex);
+  const tPrompt = 47.9, tTry = 49.5;
+  if (!offA) { for (const k of ['A', 'B']) { const cnv = document.createElement('canvas'); cnv.width = PT_W * 2; cnv.height = PT_H * 2; if (k === 'A') offA = cnv; else offB = cnv; } }
+  phoneAt(en, ex, c => {
+    const a = offA.getContext('2d'), b = offB.getContext('2d');
+    a.setTransform(2, 0, 0, 2, 0, 0); b.setTransform(2, 0, 0, 2, 0, 0);
+    articlePage(a, t, { dark: 0 }); articlePage(b, t, { dark: 1 });
+    c.drawImage(offA, 0, 0, PT_W, PT_H);
+    const wipe = inout((t - tTry - 0.1) / 1.0);
+    if (wipe > 0) {
+      c.save(); c.beginPath(); c.arc(300, 150, wipe * 1000, 0, 7); c.clip(); c.drawImage(offB, 0, 0, PT_W, PT_H); c.restore();
+    }
+    // Safari chrome is dark (device in Dark Mode)
+    c.fillStyle = 'rgba(0,0,0,0)';
+    statusBar(c, wipe > 0.2);
+    safariBar(c, 'dailyread.news', { dark: true });
+    // prompt banner
+    const pk = spring((t - tPrompt) / 0.7) * (1 - inout((t - tTry - 0.2) / 0.3));
+    if (pk > 0) {
+      c.save(); c.globalAlpha = clamp(pk); c.translate(0, (1 - clamp(pk)) * -30);
+      glass(c, 14, 108, 362, 76, 24, true);
+      c.fillStyle = '#ffd60a'; c.beginPath(); c.arc(50, 146, 13, 0.5, Math.PI * 2 - 0.5); c.fill();
+      c.fillStyle = '#2c2c30'; c.beginPath(); c.arc(57, 140, 11, 0, 7); c.fill();
+      txt(c, 'Try Adaptive Dark Mode?', 76, 140, 15, { weight: 700, color: '#fff' });
+      txt(c, 'Darken this website', 76, 160, 13, { color: 'rgba(255,255,255,.65)' });
+      c.fillStyle = IOSBLUE; rr(c, 300, 128, 62, 36, 18); c.fill();
+      txt(c, 'Try', 331, 152, 15, { weight: 600, color: '#fff', align: 'center' });
+      c.restore();
+    }
+    touch(c, 331, 146, t, tTry);
+    homeBar(c, true);
+  });
+}
+
+function sOutro(lt, t, en, ex) {
+  const k1 = rv(lt, 0.0, 0.8), k2 = rv(lt, 1.2, 0.9);
+  // bookmark icon
+  const bk = spring((lt - 0.05) / 0.9);
+  ctx.save(); ctx.translate(W / 2, 640); ctx.scale(bk, bk);
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(-60, -90); ctx.lineTo(60, -90); ctx.lineTo(60, 90); ctx.lineTo(0, 45); ctx.lineTo(-60, 90); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.rect(0, 820, W, 400); ctx.clip();
+  txt(ctx, 'Save this', W / 2, 960 + (1 - k1) * 160, 128, { weight: 700, font: DISP, color: '#fff', align: 'center', ls: -2 });
+  txt(ctx, 'for later.', W / 2, 1100 + (1 - k1) * 160, 128, { weight: 300, font: DISP, color: 'rgba(255,255,255,.85)', align: 'center', ls: -2 });
+  ctx.restore();
+  txt(ctx, 'Your browser just got smarter.', W / 2, 1330 + (1 - k2) * 30, 46, { weight: 500, color: 'rgba(255,255,255,.8)', align: 'center', alpha: k2 });
+  const fo = clamp((t - (END - 0.5)) / 0.5);
+  if (fo > 0) { ctx.fillStyle = `rgba(0,0,0,${fo})`; ctx.fillRect(0, 0, W, H); }
+}
+
+const SCENES = [
+  { s: 0, e: 4.96, d: sIntro, th: 0 },
+  { s: 4.96, e: 18.16, d: sNotify, th: 1 },
+  { s: 18.16, e: 26.96, d: sHide, th: 2 },
+  { s: 26.96, e: 32.48, d: sListen, th: 3 },
+  { s: 32.48, e: 39.52, d: sTabs, th: 4 },
+  { s: 39.52, e: 44.84, d: sPrivate, th: 5 },
+  { s: 44.84, e: 52.88, d: sDark, th: 6 },
+  { s: 52.88, e: END, d: sOutro, th: 7 },
+];
+
+window.DURATION = END;
+window.renderAt = function (t) {
+  const XF = 0.55;
+  let i = SCENES.findIndex(s => t >= s.s && t < s.e); if (i < 0) i = SCENES.length - 1;
+  const sc = SCENES[i], nx = SCENES[i + 1];
+  const exit = nx ? clamp((t - (sc.e - XF)) / XF) : 0;
+  aurora(t, THEMES[sc.th]);
+  if (exit > 0) aurora(t, THEMES[nx.th], inout(exit));
+  const enterOf = k => k === 0 ? 1 : clamp((t - SCENES[k].s + XF) / 1.1);
+  sc.d(t - sc.s, t, enterOf(i), exit);
+  if (exit > 0) nx.d(t - nx.s, t, enterOf(i + 1), 0); // next phone slides in while this one leaves
+  captions(t);
+  // grain + vignette
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.35, W / 2, H / 2, H * 0.8); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.45)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  ctx.save(); ctx.globalAlpha = 0.04; ctx.imageSmoothingEnabled = false; ctx.drawImage(grain[Math.floor(t * 24) % 3], 0, 0, W, H); ctx.restore();
+};
+window.ready = Promise.all(['700 100px "Inter Display"', '300 100px "Inter Display"', '400 40px Inter', '500 40px Inter', '600 40px Inter', '700 40px Inter', '800 40px Inter', '700 30px "DejaVu Serif"'].map(f => document.fonts.load(f))).then(() => true);
+</script>
+</body></html>
