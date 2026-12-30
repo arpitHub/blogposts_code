@@ -1,8 +1,9 @@
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .auth import require_api_key
 from .database import Base, engine
 from .routers import ai, posts
 
@@ -21,8 +22,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(posts.router)
-app.include_router(ai.router)
+# Every posts and AI route needs the X-API-Key header; /health stays open.
+app.include_router(posts.router, dependencies=[Depends(require_api_key)])
+app.include_router(ai.router, dependencies=[Depends(require_api_key)])
 
 
 @app.get("/health", tags=["meta"])
