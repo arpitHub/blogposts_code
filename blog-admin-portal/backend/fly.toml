@@ -12,6 +12,9 @@ primary_region = "iad"
   #   fly secrets set CORS_ORIGINS="https://your-app.vercel.app"
   # ANTHROPIC_API_KEY must also be set as a secret:
   #   fly secrets set ANTHROPIC_API_KEY=sk-ant-...
+  # ADMIN_API_KEY protects every posts and AI route (X-API-Key header).
+  # Without it those routes return 503. Generate one and set it as a secret:
+  #   fly secrets set ADMIN_API_KEY="$(openssl rand -hex 32)"
 
 [http_service]
   internal_port = 8000

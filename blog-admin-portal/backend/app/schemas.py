@@ -8,7 +8,7 @@ Status = Literal["draft", "published"]
 
 class PostBase(BaseModel):
     title: str = Field(default="", max_length=255)
-    body: str = ""
+    body: str = Field(default="", max_length=200_000)
     tags: str = Field(default="", max_length=500)
     status: Status = "draft"
 
@@ -30,4 +30,5 @@ class PostOut(PostBase):
 
 
 class SuggestRequest(BaseModel):
-    body: str
+    # Caps what one request can send to the paid model.
+    body: str = Field(max_length=50_000)

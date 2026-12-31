@@ -72,6 +72,7 @@ The first run creates `blog.db` in the backend directory. Visit
 | `ANTHROPIC_MAX_TOKENS`| `1024`                        | Max tokens per suggestion                                                       |
 | `DATABASE_URL`        | `sqlite:///./blog.db`         | SQLAlchemy URL (any SQLAlchemy-supported DB)                                    |
 | `CORS_ORIGINS`        | `http://localhost:5173`       | Comma-separated list of allowed origins                                         |
+| `ADMIN_API_KEY`       | — (required)                  | Shared secret; every `/posts` and `/ai` request must send it as `X-API-Key`. Unset means those routes return 503 |
 
 ## Frontend setup
 
@@ -82,7 +83,10 @@ npm run dev
 ```
 
 Open <http://localhost:5173>. Vite proxies `/api/*` to the backend on port
-8000, so no extra configuration is required during development.
+8000. Start the backend with `ADMIN_API_KEY` set (for example
+`ADMIN_API_KEY=dev-key uvicorn app.main:app --reload --port 8000`). The first
+request asks for that key once and keeps it in the browser's localStorage; a
+wrong key is cleared after a 401 so you are asked again.
 
 ## API reference
 
@@ -94,7 +98,9 @@ Open <http://localhost:5173>. Vite proxies `/api/*` to the backend on port
 | PUT    | `/posts/{id}`    | Update a post                                     |
 | DELETE | `/posts/{id}`    | Delete a post                                     |
 | POST   | `/ai/suggest`    | Stream a writing continuation from Ollama         |
-| GET    | `/health`        | Liveness probe                                    |
+| GET    | `/health`        | Liveness probe (no API key needed)                |
+
+Every route except `/health` needs the `X-API-Key` header.
 
 `POST /ai/suggest` accepts `{ "body": "<plain text>" }` and streams
 `text/plain` chunks. The frontend appends each chunk to the editor as it

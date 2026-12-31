@@ -22,11 +22,54 @@ export interface PostInput {
 // e.g. https://blog-admin-portal-api.fly.dev
 const BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "/api";
 
+// The backend requires an X-API-Key header that matches its ADMIN_API_KEY.
+// The key is asked for once and kept in this browser's localStorage; it is
+// never built into the bundle, so a deployed frontend holds no secret.
+const KEY_STORAGE = "blog-admin-api-key";
+
+function storedKey(): string | null {
+  try {
+    return window.localStorage.getItem(KEY_STORAGE);
+  } catch {
+    return null;
+  }
+}
+
+function apiKey(): string {
+  let key = storedKey();
+  if (!key) {
+    key = (window.prompt("Admin API key") ?? "").trim();
+    if (key) {
+      try {
+        window.localStorage.setItem(KEY_STORAGE, key);
+      } catch {
+        /* localStorage may be unavailable; the key is used for this call only */
+      }
+    }
+  }
+  return key ?? "";
+}
+
+function forgetKeyIfRejected(response: Response) {
+  if (response.status === 401) {
+    try {
+      window.localStorage.removeItem(KEY_STORAGE);
+    } catch {
+      /* nothing stored */
+    }
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  return { "Content-Type": "application/json", "X-API-Key": apiKey() };
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
-    headers: { "Content-Type": "application/json" },
     ...init,
+    headers: authHeaders(),
   });
+  forgetKeyIfRejected(response);
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     throw new Error(`${response.status} ${response.statusText}: ${text}`);
@@ -56,10 +99,11 @@ export async function streamSuggestion(
 ) {
   const response = await fetch(`${BASE}/ai/suggest`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: authHeaders(),
     body: JSON.stringify({ body }),
     signal,
   });
+  forgetKeyIfRejected(response);
   if (!response.ok || !response.body) {
     const text = await response.text().catch(() => "");
     throw new Error(`Suggest failed: ${response.status} ${text}`);
